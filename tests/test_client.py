@@ -107,14 +107,14 @@ async def test_paginate_follows_meta_and_honors_limit(http_client: httpx.AsyncCl
                 200,
                 json={
                     "data": [{"id": "m1"}, {"id": "m2"}],
-                    "meta": {"page": 1, "per_page": 3, "total": 3, "total_pages": 2},
+                    "meta": {"page": 1, "per_page": 2, "total": 4, "total_pages": 2},
                 },
             ),
             httpx.Response(
                 200,
                 json={
-                    "data": [{"id": "m3"}],
-                    "meta": {"page": 2, "per_page": 1, "total": 3, "total_pages": 2},
+                    "data": [{"id": "m3"}, {"id": "m4"}],
+                    "meta": {"page": 2, "per_page": 2, "total": 4, "total_pages": 2},
                 },
             ),
         ]
@@ -125,15 +125,16 @@ async def test_paginate_follows_meta_and_honors_limit(http_client: httpx.AsyncCl
         "public",
         "/api/v2/conversations/c1/messages",
         limit=3,
+        max_per_page=2,
         params={"order": "asc"},
     )
 
     assert [item["id"] for item in result["data"]] == ["m1", "m2", "m3"]
     assert result["meta"]["returned"] == 3
     assert route.call_count == 2
-    assert route.calls[0].request.url.params["per_page"] == "3"
+    assert route.calls[0].request.url.params["per_page"] == "2"
     assert route.calls[1].request.url.params["page"] == "2"
-    assert route.calls[1].request.url.params["per_page"] == "1"
+    assert route.calls[1].request.url.params["per_page"] == "2"
 
 
 @pytest.mark.asyncio
@@ -158,3 +159,13 @@ async def test_exhausted_retry_surfaces_last_vendor_error(http_client: httpx.Asy
         await client.request_json("public", "GET", "/api/v2/workflows")
 
     assert route.call_count == 2
+
+
+@pytest.mark.parametrize("status", [429, 503])
+@respx.mock
+async def test_submission_is_never_replayed(http_client, status):
+    route = respx.post("https://api.icbg.io/api/v2/conversations").respond(status)
+    client = VLexClient(Settings(api_key="synthetic"), http_client=http_client)
+    with pytest.raises(VLexAPIError):
+        await client.request_json("public", "POST", "/api/v2/conversations")
+    assert route.call_count == 1

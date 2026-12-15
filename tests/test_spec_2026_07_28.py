@@ -80,8 +80,19 @@ async def test_cacheable_results_are_complete_private_and_deterministic():
     assert first == second
     assert len(first["tools"]) == 14
     assert all(tool["inputSchema"]["type"] == "object" for tool in first["tools"])
-    assert prompts["prompts"] == []
-    assert resources["resources"] == []
+    assert {p["name"] for p in prompts["prompts"]} == {
+        "authority_search_memo",
+        "cite_check_filing",
+        "vincent_research_assignment",
+        "vincent_workflow_run",
+        "multi_jurisdiction_comparison",
+    }
+    assert {r["uri"]: r["mimeType"] for r in resources["resources"]} == {
+        "vlex://capabilities": "application/json",
+        "vlex://guide/workflows": "text/markdown",
+        "vlex://reference/safety": "text/markdown",
+        "vlex://reference/research-scope": "text/markdown",
+    }
     assert templates["resourceTemplates"] == []
 
 

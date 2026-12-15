@@ -118,7 +118,7 @@ class VLexClient:
         json_body: Mapping[str, Any] | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> httpx.Response:
-        """Make an authenticated request and retry documented transient statuses."""
+        """Retry transient read failures without replaying a submitted job or decision."""
         url = f"{self._base_url(service)}/{path.lstrip('/')}"
         request_headers = {
             "Ocp-Apim-Subscription-Key": self.settings.api_key,
@@ -135,7 +135,7 @@ class VLexClient:
                 headers=request_headers,
             )
             retryable = response.status_code == 429 or response.status_code >= 500
-            if retryable and attempt < self.settings.max_retries:
+            if method == "GET" and retryable and attempt < self.settings.max_retries:
                 await self._sleep(self._retry_delay(response, attempt))
                 continue
             if response.is_error:
@@ -243,9 +243,11 @@ class VLexClient:
         current_page = page
         last_meta: dict[str, Any] = {}
         base_params = dict(params or {})
+        # Page offsets depend on per_page. Shrinking it on the last request
+        # would re-read earlier messages. Trim only after receiving the page.
+        per_page = min(max_per_page, limit)
 
         while len(items) < limit:
-            per_page = min(max_per_page, limit - len(items))
             response = await self.request_json(
                 service,
                 "GET",
