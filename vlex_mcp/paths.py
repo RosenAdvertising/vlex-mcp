@@ -27,8 +27,8 @@ def path_id(value: str | int | float | UUID, parameter: str, *, numeric: bool = 
         or not _PLAIN_ID.fullmatch(str(value))
     ):
         raise ToolError(
-            f"{parameter} must be a non-empty plain identifier using only ASCII letters, "
-            "digits, underscores, or hyphens. Supply the record ID, not a URL or encoded path."
+            f"VALIDATION_ERROR: {parameter} must be a non-empty plain identifier. "
+            "Supply the record ID using only ASCII letters, digits, underscores or hyphens."
         )
     return quote(str(value), safe="")
 

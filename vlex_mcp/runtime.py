@@ -13,10 +13,19 @@ from vlex_mcp.config import ConfigError, Settings
 from vlex_mcp.paths import validate_path_arguments
 
 CONFIGURATION_HELP = (
-    "vlex is not configured or its configuration is invalid. "
+    "vLex configuration is missing or invalid. "
     "Set VLEX_API_KEY. "
     "Run vlex-mcp-setup for instructions, then restart the MCP server."
 )
+
+
+def validate_confirm(value: object) -> None:
+    """Require a JSON boolean before the SDK can coerce strings or numbers."""
+    if type(value) is not bool:
+        raise ToolError(
+            "VALIDATION_ERROR: confirm must be a boolean. Omit it for a preview or send true "
+            "only after approval."
+        )
 
 
 class LazyClient:
@@ -47,36 +56,49 @@ class LazyClient:
 def safe_error(exc: Exception) -> ToolError:
     """Map error types/status codes; never interpolate exception or vendor text."""
     if isinstance(exc, ConfigError):
-        return ToolError(CONFIGURATION_HELP)
+        return ToolError("AUTH_FAILED: " + CONFIGURATION_HELP)
     if isinstance(exc, VLexAPIError):
         status = exc.status_code
         if status == 401:
-            message = "Authentication failed. Check credentials with vlex-mcp-setup."
+            message = "AUTH_FAILED: Authentication failed. Check credentials with vlex-mcp-setup."
         elif status == 403:
-            message = "Access denied. Check account permissions and API scopes for this operation."
+            message = "PERMISSION_DENIED: Access denied. Check account permissions and API scopes."
         elif status == 404:
-            message = "Resource not found. Check the record ID and account access."
+            message = "NOT_FOUND: Resource not found. Check the record ID and account access."
+        elif status in (405, 501):
+            message = (
+                "UNSUPPORTED: Operation unavailable. Check the enabled workflows and API version."
+            )
         elif status == 429:
-            message = "Rate limit reached. Wait before retrying; check any write result first."
+            message = "RATE_LIMITED: Rate limit reached. Wait and check any write before retrying."
+        elif status in (400, 409, 422):
+            message = "VALIDATION_ERROR: Request rejected. Check inputs and API configuration."
         elif isinstance(status, int) and 500 <= status <= 599:
-            message = "Service unavailable. Check whether any write completed before retrying."
+            message = (
+                "UPSTREAM_ERROR: Service unavailable. Check whether any write completed "
+                "before retrying."
+            )
         else:
-            message = "Request rejected or response invalid. Check inputs and API configuration."
+            message = "UPSTREAM_ERROR: Unexpected response. Check inputs and API configuration."
         return ToolError(message)
+    if isinstance(exc, httpx.TimeoutException):
+        return ToolError(
+            "TIMEOUT: The request timed out. Check whether any write completed before retrying."
+        )
     if isinstance(exc, httpx.RequestError):
         return ToolError(
-            "Connection failed; the operation outcome may be unknown. "
+            "UPSTREAM_ERROR: Connection failed. "
             "Check connectivity and whether any write completed before retrying."
         )
     if type(exc) is ToolError:
         return exc
     if isinstance(exc, ValueError):
         return ToolError(
-            "Invalid tool input or response. Check the tool schema and supplied values."
+            "VALIDATION_ERROR: Invalid input. Check the tool schema and supplied values."
         )
     return ToolError(
-        "The operation could not be completed. Check configuration and service availability; "
-        "check whether any write completed before retrying."
+        "UPSTREAM_ERROR: The operation failed. Check service availability and whether "
+        "any write completed before retrying."
     )
 
 
@@ -84,6 +106,8 @@ class SafeMCPServer(MCPServer):
     """Translate failures before the SDK logs or returns their private details."""
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        if "confirm" in arguments:
+            validate_confirm(arguments["confirm"])
         validate_path_arguments(name, arguments)
         try:
             return await super().call_tool(name, arguments, context)

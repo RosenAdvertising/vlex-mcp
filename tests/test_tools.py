@@ -9,6 +9,7 @@ import httpx
 import pytest
 import respx
 from mcp.client import Client
+from samples import SKILL, WRITE_SAMPLES
 
 from vlex_mcp.client import VLexClient
 from vlex_mcp.server import mcp
@@ -49,7 +50,7 @@ TOOL_CASES = [
             "input": "What is the standard?",
             "jurisdiction": "us",
             "locale": "en-US",
-            "research_skill": "research",
+            "research_skill": SKILL,
             "confirm": True,
         },
         {"id": "ra-1"},
@@ -179,41 +180,89 @@ async def test_tool_makes_mocked_round_trip(
         assert "locale" not in route.calls.last.request.url.params
 
 
-WRITE_TOOLS = [
-    (
-        "ask_research_question",
-        {
-            "input": "Question",
-            "jurisdiction": "us",
-            "locale": "en-US",
-            "research_skill": "research",
-        },
-    ),
-    (
-        "prepare_document_upload",
-        {"file_name": "brief.pdf", "size": 1, "file_type": "application/pdf"},
-    ),
-    ("analyze_with_vincent", {"workflow": "legal-research"}),
-    (
-        "continue_conversation",
-        {"conversation_id": "conversation-1", "input": "Continue"},
-    ),
-    (
-        "resolve_conversation_action",
-        {"conversation_id": "conversation-1", "kind": "approval"},
-    ),
-    ("start_authority_match", {"file_id": "file-1"}),
-]
+@pytest.fixture
+def recorded_requests(mocked_vlex_client):
+    with respx.mock(assert_all_called=False) as router:
+        router.route().respond(200, json={"id": "accepted"})
+        yield router.calls
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("tool_name", "arguments"), WRITE_TOOLS)
-async def test_write_tools_require_confirmation(tool_name: str, arguments: dict[str, Any]) -> None:
+@pytest.mark.parametrize("name", WRITE_SAMPLES)
+@pytest.mark.parametrize("confirm", [{}, {"confirm": False}, {"confirm": True}])
+async def test_write_confirmation(name, confirm, recorded_requests):
     async with Client(mcp) as client:
-        result = await client.call_tool(tool_name, arguments)
+        result = await client.call_tool(name, {**WRITE_SAMPLES[name], **confirm})
 
-    assert result.is_error is True
-    assert "confirm=true" in result.content[0].text
+    assert not result.is_error
+    data = result.structured_content
+    if confirm.get("confirm"):
+        assert len(recorded_requests) == 1
+        assert recorded_requests[0].request.method == "POST"
+        assert data == {"id": "accepted"}
+        return
+
+    assert len(recorded_requests) == 0
+    assert data["status"] == "confirmation_required"
+    assert data["action"] == name
+    assert data["target"] and data["effect"]
+    assert data["reversible"] is False
+    assert data["retry_with"] == {"confirm": True}
+    if name == "prepare_document_upload":
+        assert "123456789 bytes" in data["target"]
+
+
+@pytest.mark.parametrize("name", WRITE_SAMPLES)
+@pytest.mark.parametrize("confirm", ["true", 1, "yes", "false", 0, None])
+async def test_non_boolean_confirmation_is_rejected(name, confirm, recorded_requests):
+    async with Client(mcp) as client:
+        result = await client.call_tool(name, {**WRITE_SAMPLES[name], "confirm": confirm})
+
+    assert result.is_error
+    assert result.content[0].text.startswith("VALIDATION_ERROR: confirm")
+    assert len(recorded_requests) == 0
+
+
+@pytest.mark.parametrize(
+    "name,field",
+    [
+        (name, key)
+        for name, sample in WRITE_SAMPLES.items()
+        for key, value in sample.items()
+        if isinstance(value, str)
+    ],
+)
+@pytest.mark.parametrize("blank", ["", " \t\n"])
+@pytest.mark.parametrize("confirm", [False, True])
+async def test_blank_required_values_never_preview_or_submit(
+    name, field, blank, confirm, recorded_requests
+):
+    async with Client(mcp) as client:
+        result = await client.call_tool(
+            name, {**WRITE_SAMPLES[name], field: blank, "confirm": confirm}
+        )
+
+    assert result.is_error
+    assert result.content[0].text.startswith("VALIDATION_ERROR:")
+    assert len(recorded_requests) == 0
+
+
+@pytest.mark.parametrize(
+    "name,invalid",
+    [
+        ("ask_research_question", {"callback": "http://example.invalid"}),
+        ("prepare_document_upload", {"metadata": {"nested": {"a": "b"}}}),
+        ("prepare_document_upload", {"metadata": {" ": True}}),
+        ("prepare_document_upload", {"size": 0}),
+        ("prepare_document_upload", {"size": 1_073_741_825}),
+    ],
+)
+async def test_invalid_preview_arguments(name, invalid, recorded_requests):
+    async with Client(mcp) as client:
+        result = await client.call_tool(name, {**WRITE_SAMPLES[name], **invalid})
+
+    assert result.is_error
+    assert result.content[0].text.startswith("VALIDATION_ERROR:")
+    assert len(recorded_requests) == 0
 
 
 @pytest.mark.asyncio
