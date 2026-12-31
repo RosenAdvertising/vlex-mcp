@@ -1,6 +1,6 @@
 [project]
 name = "vlex-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP server for vLex: legal research and Vincent AI workflows."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -51,6 +51,7 @@ testpaths = ["tests"]
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+extend-exclude = ["tests/test_gold_standard_contract.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC", "RUF"]
