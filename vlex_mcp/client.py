@@ -12,6 +12,7 @@ from typing import Any, Literal
 import httpx
 from mcp.server.mcpserver.exceptions import ToolError
 
+from vlex_mcp import __version__
 from vlex_mcp.config import Settings
 
 Service = Literal["research", "vincent", "public"]
@@ -122,7 +123,7 @@ class VLexClient:
         url = f"{self._base_url(service)}/{path.lstrip('/')}"
         request_headers = {
             "Ocp-Apim-Subscription-Key": self.settings.api_key,
-            "User-Agent": "vlex-mcp/0.1.0",
+            "User-Agent": f"vlex-mcp/{__version__}",
             **(headers or {}),
         }
 
